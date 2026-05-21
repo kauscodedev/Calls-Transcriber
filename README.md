@@ -24,7 +24,7 @@ PUBLIC_WEBHOOK_BASE_URL=https://your-deployed-service.example.com
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 Start the webhook server:
@@ -37,6 +37,52 @@ The service exposes:
 
 - Health check: `GET http://localhost:3000/health`
 - HubSpot webhook: `POST http://localhost:3000/webhooks/hubspot`
+
+## Local Background Runner
+
+Local background runtime uses macOS `launchd`, not PM2:
+
+```bash
+launchctl print gui/$(id -u)/com.kaustubh.call-transcriber
+```
+
+Restart the local worker after changing `.env` or code:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.kaustubh.call-transcriber
+```
+
+Local launchd is only a backup/development runner. Production webhook delivery should use Render.
+
+## Production on Render
+
+Deploy this repository as a Render web service:
+
+- Runtime: Node
+- Branch: `main`
+- Build command: `npm ci`
+- Start command: `npm start`
+- Instance: Starter or higher, so the service does not sleep between HubSpot webhooks
+
+Set these Render environment variables:
+
+```bash
+HUBSPOT_ACCESS_TOKEN=...
+DEEPGRAM_API_KEY=...
+OPENAI_API_KEY=...
+HUBSPOT_CLIENT_SECRET=...
+HUBSPOT_TRANSCRIPT_PROPERTY=transcript
+STORE_TRANSCRIPTION_LOGS=false
+NODE_ENV=production
+```
+
+Do not set `HUBSPOT_SKIP_SIGNATURE_VERIFICATION` in Render.
+
+After deployment, configure the HubSpot webhook URL as:
+
+```bash
+https://YOUR-RENDER-SERVICE.onrender.com/webhooks/hubspot
+```
 
 ## Automation Flow
 
