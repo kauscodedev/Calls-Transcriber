@@ -5,6 +5,7 @@ const TRANSCRIPT_PROPERTY = process.env.HUBSPOT_TRANSCRIPT_PROPERTY || 'transcri
 const HUBSPOT_TIMEOUT_MS = Number.parseInt(process.env.HUBSPOT_TIMEOUT_MS || '30000', 10);
 const RECORDING_MAX_RETRIES = Number.parseInt(process.env.HUBSPOT_RECORDING_MAX_RETRIES || '12', 10);
 const RECORDING_RETRY_DELAY_MS = Number.parseInt(process.env.HUBSPOT_RECORDING_RETRY_DELAY_MS || '10000', 10);
+const SEARCH_PAGE_SIZE = 100;
 
 const hubspotClient = axios.create({
   baseURL: 'https://api.hubapi.com',
@@ -127,8 +128,94 @@ async function updateCallTranscript(callId, transcript) {
   }
 }
 
+/**
+ * Search recent HubSpot calls that have recordings but do not have a transcript yet.
+ *
+ * @param {Object} opts
+ * @param {Date} opts.since Only include calls created at or after this timestamp.
+ * @param {number} opts.limit Maximum number of calls to return.
+ * @returns {Promise<Array<{id: string, createdAt: string, title: string|null}>>}
+ */
+async function listRecentUntranscribedCalls({ since, limit = 10 }) {
+  if (!HUBSPOT_ACCESS_TOKEN) {
+    throw new Error('HUBSPOT_ACCESS_TOKEN is not configured in environment variables.');
+  }
+
+  if (!(since instanceof Date) || Number.isNaN(since.getTime())) {
+    throw new Error('A valid since Date is required to search recent calls.');
+  }
+
+  assertSafePropertyName(TRANSCRIPT_PROPERTY);
+
+  const calls = [];
+  let after;
+
+  do {
+    const response = await hubspotClient.post('/crm/v3/objects/calls/search', {
+      limit: Math.min(SEARCH_PAGE_SIZE, Math.max(limit - calls.length, 1)),
+      after,
+      sorts: [
+        {
+          propertyName: 'hs_createdate',
+          direction: 'ASCENDING'
+        }
+      ],
+      properties: [
+        'hs_createdate',
+        'hs_call_title',
+        'hs_call_recording_url',
+        TRANSCRIPT_PROPERTY
+      ],
+      filterGroups: [
+        {
+          filters: [
+            {
+              propertyName: 'hs_createdate',
+              operator: 'GTE',
+              value: since.toISOString()
+            },
+            {
+              propertyName: 'hs_call_recording_url',
+              operator: 'HAS_PROPERTY'
+            }
+          ]
+        }
+      ]
+    }, {
+      headers: {
+        Authorization: `Bearer ${HUBSPOT_ACCESS_TOKEN}`,
+        'Content-Type': 'application/json'
+      }
+    });
+
+    for (const result of response.data.results || []) {
+      const properties = result.properties || {};
+      const transcript = properties[TRANSCRIPT_PROPERTY];
+
+      if (transcript && String(transcript).trim() !== '') {
+        continue;
+      }
+
+      calls.push({
+        id: result.id,
+        createdAt: properties.hs_createdate,
+        title: properties.hs_call_title || null
+      });
+
+      if (calls.length >= limit) {
+        break;
+      }
+    }
+
+    after = response.data.paging?.next?.after;
+  } while (after && calls.length < limit);
+
+  return calls;
+}
+
 module.exports = {
   getCallDetails,
   updateCallTranscript,
+  listRecentUntranscribedCalls,
   TRANSCRIPT_PROPERTY
 };

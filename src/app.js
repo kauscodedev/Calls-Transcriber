@@ -2,34 +2,34 @@ require('dotenv').config();
 const express = require('express');
 const {
   getCallDetails,
+  listRecentUntranscribedCalls,
   updateCallTranscript,
   TRANSCRIPT_PROPERTY
 } = require('./services/hubspotService');
 const { transcribeAudio } = require('./services/deepgramService');
 const { mapSpeakersToRoles } = require('./services/openaiService');
 const { writeTranscriptionLog } = require('./services/logService');
-const { verifyHubSpotRequest } = require('./services/webhookSecurity');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MAX_CONCURRENT_PIPELINES = Number.parseInt(process.env.MAX_CONCURRENT_PIPELINES || '2', 10);
 const CALL_DEDUPE_TTL_MS = Number.parseInt(process.env.CALL_DEDUPE_TTL_MS || '900000', 10);
+const POLLING_ENABLED = process.env.POLLING_ENABLED === 'true';
+const POLLING_INTERVAL_MS = Number.parseInt(process.env.POLLING_INTERVAL_MS || '60000', 10);
+const POLLING_LOOKBACK_MINUTES = Number.parseInt(process.env.POLLING_LOOKBACK_MINUTES || '240', 10);
+const POLLING_MAX_CALLS_PER_TICK = Number.parseInt(process.env.POLLING_MAX_CALLS_PER_TICK || '10', 10);
 
-app.set('trust proxy', true);
-
-// Capture the raw JSON body so HubSpot webhook signatures can be verified.
-app.use(express.json({
-  limit: '1mb',
-  verify: (req, res, buf) => {
-    req.rawBody = buf.toString('utf8');
-  }
-}));
+app.use(express.json({ limit: '1mb' }));
 
 const queuedCallIds = new Set();
 const activeCallIds = new Set();
 const recentlyCompletedCallIds = new Map();
 const pipelineQueue = [];
 let activePipelineCount = 0;
+let pollingInProgress = false;
+let lastPollingStartedAt = null;
+let lastPollingCompletedAt = null;
+let lastPollingError = null;
 
 app.disable('x-powered-by');
 
@@ -38,53 +38,30 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', timestamp: new Date() });
 });
 
-/**
- * HubSpot Webhook POST endpoint.
- * Listen to CRM object call creation events.
- */
-app.post('/webhooks/hubspot', (req, res) => {
-  const signatureCheck = verifyHubSpotRequest(req);
-  if (!signatureCheck.valid) {
-    console.warn(`[Webhook Server] Rejected webhook: ${signatureCheck.reason}`);
-    return res.status(401).send('Invalid webhook signature.');
-  }
-
-  const events = req.body;
-
-  // HubSpot webhooks are typically sent as an array of events
-  if (!Array.isArray(events)) {
-    console.warn('[Webhook Server] Received payload is not an array.');
-    return res.status(400).send('Invalid payload: Expected an array of events.');
-  }
-
-  console.log(`[Webhook Server] Received ${events.length} event(s) from HubSpot.`);
-
-  // Acknowledge HubSpot instantly with 200 OK to prevent webhook timeouts (HubSpot enforces a 5s limit)
-  res.status(200).send('Webhook acknowledged.');
-
-  // Process events in the background asynchronously
-  for (const event of events) {
-    const { subscriptionType, objectId, changeFlag } = event;
-
-    // Check if the event is a call creation or call engagement creation
-    const isCallCreation =
-      subscriptionType === 'crm.objects.calls.creation' ||
-      subscriptionType === 'engagement.creation' || // legacy
-      (subscriptionType === 'crm.objects.calls.associationChange' && changeFlag === 'NEW');
-
-    if (isCallCreation && isValidHubSpotId(objectId)) {
-      enqueueCallProcessing(String(objectId));
-    } else if (isCallCreation) {
-      console.warn(`[Webhook Server] Skipping call event with invalid Object ID: ${objectId}`);
-    } else {
-      console.log(`[Webhook Server] Skipping unrelated event: Type = ${subscriptionType}, Object ID = ${objectId}`);
+app.get('/status', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    timestamp: new Date(),
+    queue: {
+      queued: pipelineQueue.length,
+      active: activePipelineCount
+    },
+    polling: {
+      enabled: POLLING_ENABLED,
+      inProgress: pollingInProgress,
+      intervalMs: POLLING_INTERVAL_MS,
+      lookbackMinutes: POLLING_LOOKBACK_MINUTES,
+      maxCallsPerTick: POLLING_MAX_CALLS_PER_TICK,
+      lastStartedAt: lastPollingStartedAt,
+      lastCompletedAt: lastPollingCompletedAt,
+      lastError: lastPollingError
     }
-  }
+  });
 });
 
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-    console.warn('[Webhook Server] Rejected malformed JSON payload.');
+    console.warn('[Server] Rejected malformed JSON payload.');
     return res.status(400).send('Invalid JSON payload.');
   }
 
@@ -95,13 +72,13 @@ function enqueueCallProcessing(callId) {
   pruneCompletedCallCache();
 
   if (activeCallIds.has(callId) || queuedCallIds.has(callId) || recentlyCompletedCallIds.has(callId)) {
-    console.log(`[Webhook Server] Skipping duplicate queued/recent Call ID: ${callId}`);
+    console.log(`[Queue] Skipping duplicate queued/recent Call ID: ${callId}`);
     return;
   }
 
   queuedCallIds.add(callId);
   pipelineQueue.push(callId);
-  console.log(`[Webhook Server] Queued transcription pipeline for Call ID: ${callId}`);
+  console.log(`[Queue] Queued transcription pipeline for Call ID: ${callId}`);
   processPipelineQueue();
 }
 
@@ -119,7 +96,7 @@ function processPipelineQueue() {
         }
       })
       .catch(err => {
-        console.error(`[Webhook Server] Background pipeline failed for Call ID ${callId}:`, err.message);
+        console.error(`[Queue] Background pipeline failed for Call ID ${callId}:`, err.message);
       })
       .finally(() => {
         activeCallIds.delete(callId);
@@ -136,10 +113,6 @@ function pruneCompletedCallCache() {
       recentlyCompletedCallIds.delete(callId);
     }
   }
-}
-
-function isValidHubSpotId(value) {
-  return /^\d+$/.test(String(value));
 }
 
 /**
@@ -209,9 +182,51 @@ async function processCallTranscriptPipeline(callId) {
   return true;
 }
 
+async function pollRecentHubSpotCalls() {
+  if (pollingInProgress) {
+    console.log('[Polling] Previous poll is still running. Skipping this tick.');
+    return;
+  }
+
+  pollingInProgress = true;
+  lastPollingStartedAt = new Date().toISOString();
+  lastPollingError = null;
+
+  const since = new Date(Date.now() - POLLING_LOOKBACK_MINUTES * 60 * 1000);
+
+  try {
+    console.log(`[Polling] Searching HubSpot calls since ${since.toISOString()}...`);
+    const calls = await listRecentUntranscribedCalls({
+      since,
+      limit: POLLING_MAX_CALLS_PER_TICK
+    });
+
+    console.log(`[Polling] Found ${calls.length} recent call(s) needing transcripts.`);
+
+    for (const call of calls) {
+      enqueueCallProcessing(call.id);
+    }
+
+    lastPollingCompletedAt = new Date().toISOString();
+  } catch (error) {
+    lastPollingError = error.message;
+    console.error('[Polling] Failed to search/process recent HubSpot calls:', error.response?.data || error.message);
+  } finally {
+    pollingInProgress = false;
+  }
+}
+
 // Start Server
 app.listen(PORT, () => {
-  console.log(`[Webhook Server] SDR Call Transcription Agent is running on port ${PORT}`);
-  console.log(`[Webhook Server] Webhook Endpoint: http://localhost:${PORT}/webhooks/hubspot`);
-  console.log(`[Webhook Server] Health Check: http://localhost:${PORT}/health`);
+  console.log(`[Server] SDR Call Transcription Poller is running on port ${PORT}`);
+  console.log(`[Server] Health Check: http://localhost:${PORT}/health`);
+  console.log(`[Server] Status: http://localhost:${PORT}/status`);
+
+  if (POLLING_ENABLED) {
+    console.log(`[Polling] Enabled. Interval=${POLLING_INTERVAL_MS}ms, lookback=${POLLING_LOOKBACK_MINUTES} minutes.`);
+    pollRecentHubSpotCalls();
+    setInterval(pollRecentHubSpotCalls, POLLING_INTERVAL_MS);
+  } else {
+    console.log('[Polling] Disabled. Set POLLING_ENABLED=true to enable HubSpot polling.');
+  }
 });

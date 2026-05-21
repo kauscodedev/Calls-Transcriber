@@ -1,6 +1,6 @@
 # Call Transcriber
 
-Small Node/Express webhook service that receives HubSpot call events, fetches the call recording URL, transcribes the audio with Deepgram, maps speaker roles with OpenAI, and writes the formatted transcript back to HubSpot.
+Small Node polling service that searches HubSpot for newly logged calls, fetches each call recording URL, transcribes the audio with Deepgram, maps speaker roles with OpenAI, and writes the formatted transcript back to the HubSpot call `transcript` property.
 
 ## Requirements
 
@@ -11,13 +11,15 @@ PORT=3000
 HUBSPOT_ACCESS_TOKEN=your_hubspot_private_app_token
 DEEPGRAM_API_KEY=your_deepgram_api_key
 OPENAI_API_KEY=your_openai_api_key
-HUBSPOT_CLIENT_SECRET=your_hubspot_app_client_secret
 HUBSPOT_TRANSCRIPT_PROPERTY=transcript
-PUBLIC_WEBHOOK_BASE_URL=https://your-deployed-service.example.com
+POLLING_ENABLED=true
+POLLING_INTERVAL_MS=60000
+POLLING_LOOKBACK_MINUTES=240
+POLLING_MAX_CALLS_PER_TICK=10
+STORE_TRANSCRIPTION_LOGS=false
 ```
 
 `HUBSPOT_TRANSCRIPT_PROPERTY` defaults to `transcript` if it is not set.
-`PUBLIC_WEBHOOK_BASE_URL` is optional, but useful when a proxy changes the request host or protocol before the app verifies HubSpot's webhook signature.
 
 ## Local Development
 
@@ -27,7 +29,7 @@ Install dependencies:
 npm ci
 ```
 
-Start the webhook server:
+Start the polling service:
 
 ```bash
 npm start
@@ -36,7 +38,7 @@ npm start
 The service exposes:
 
 - Health check: `GET http://localhost:3000/health`
-- HubSpot webhook: `POST http://localhost:3000/webhooks/hubspot`
+- Runtime status: `GET http://localhost:3000/status`
 
 ## Local Background Runner
 
@@ -54,51 +56,19 @@ launchctl kickstart -k gui/$(id -u)/com.kaustubh.call-transcriber
 
 Local launchd is only a backup/development runner. Production webhook delivery should use Render.
 
-## Production on Render
-
-Deploy this repository as a Render web service:
-
-- Runtime: Node
-- Branch: `main`
-- Build command: `npm ci`
-- Start command: `npm start`
-- Instance: Starter or higher, so the service does not sleep between HubSpot webhooks
-
-Set these Render environment variables:
-
-```bash
-HUBSPOT_ACCESS_TOKEN=...
-DEEPGRAM_API_KEY=...
-OPENAI_API_KEY=...
-HUBSPOT_CLIENT_SECRET=...
-HUBSPOT_TRANSCRIPT_PROPERTY=transcript
-STORE_TRANSCRIPTION_LOGS=false
-NODE_ENV=production
-```
-
-Do not set `HUBSPOT_SKIP_SIGNATURE_VERIFICATION` in Render.
-
-After deployment, configure the HubSpot webhook URL as:
-
-```bash
-https://YOUR-RENDER-SERVICE.onrender.com/webhooks/hubspot
-```
-
 ## Automation Flow
 
-1. HubSpot sends a call creation webhook to `/webhooks/hubspot`.
-2. The service verifies the HubSpot request signature before accepting the event.
-3. The service queues the call ID for background processing and acknowledges HubSpot immediately.
+1. Every polling tick, the service searches recent HubSpot call records.
+2. It selects calls that have `hs_call_recording_url` and an empty `transcript` property.
+3. The service queues matching call IDs for background processing.
 4. The worker fetches `hs_call_recording_url` from HubSpot and waits for it to appear if needed.
 5. Deepgram transcribes the HTTPS recording URL with phone-call diarization.
 6. OpenAI maps diarized speaker IDs into `SDR`, `Receptionist`, and `Customer` labels.
 7. The sanitized transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
 
-Duplicate webhook deliveries are skipped while a call is queued, in progress, recently completed, or already has a transcript in HubSpot.
+Calls are skipped while queued, in progress, recently completed, or already transcribed in HubSpot, so restarts and overlapping polling windows do not rewrite completed calls.
 
 ## Security Notes
-
-Webhook signature verification is enabled by default and requires `HUBSPOT_CLIENT_SECRET`. For local development only, set `HUBSPOT_SKIP_SIGNATURE_VERIFICATION=true` if you need to post unsigned test payloads.
 
 Transcript logs are disabled by default. Set `STORE_TRANSCRIPTION_LOGS=true` to store local metadata logs, and set `INCLUDE_TRANSCRIPT_IN_LOGS=true` only if you intentionally want raw and formatted transcript text written to disk.
 
