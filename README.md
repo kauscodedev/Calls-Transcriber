@@ -16,6 +16,8 @@ POLLING_ENABLED=true
 POLLING_INTERVAL_MS=60000
 POLLING_LOOKBACK_MINUTES=240
 POLLING_MAX_CALLS_PER_TICK=10
+DEEPGRAM_MAX_RETRIES=3
+DEEPGRAM_RETRY_DELAY_MS=5000
 STORE_TRANSCRIPTION_LOGS=false
 ```
 
@@ -59,7 +61,7 @@ Local launchd is only a backup/development runner. Production webhook delivery s
 ## Automation Flow
 
 1. Every polling tick, the service searches recent HubSpot call records.
-2. It selects calls that have `hs_call_recording_url` and an empty `transcript` property.
+2. It selects calls that have `hs_call_recording_url`, an empty `transcript` property, and an eligible connected call outcome.
 3. The service queues matching call IDs for background processing.
 4. The worker fetches `hs_call_recording_url` from HubSpot and waits for it to appear if needed.
 5. Deepgram transcribes the HTTPS recording URL with phone-call diarization.
@@ -67,6 +69,24 @@ Local launchd is only a backup/development runner. Production webhook delivery s
 7. The sanitized transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
 
 Calls are skipped while queued, in progress, recently completed, or already transcribed in HubSpot, so restarts and overlapping polling windows do not rewrite completed calls.
+
+## Eligible Call Outcomes
+
+Only these HubSpot `hs_call_disposition` values are processed:
+
+- `C - Call Drop`
+- `C - Callback High Intent`
+- `C - Callback Low Intent`
+- `C - Gave a referral`
+- `C - Language Barrier`
+- `C - Meeting Reminder`
+- `C - Meeting Rescheduled`
+- `C - Meeting Scheduled`
+- `C - Not a Right POC`
+- `C - Not Interested`
+- `Connected`
+
+NC outcomes are intentionally not processed.
 
 ## Security Notes
 

@@ -1,5 +1,10 @@
 require('dotenv').config();
-const { getCallDetails, updateCallTranscript } = require('./services/hubspotService');
+const {
+  describeCallOutcome,
+  getCallDetails,
+  isAllowedCallOutcome,
+  updateCallTranscript
+} = require('./services/hubspotService');
 const { transcribeAudio } = require('./services/deepgramService');
 const { mapSpeakersToRoles } = require('./services/openaiService');
 
@@ -28,6 +33,14 @@ async function runTest() {
       console.log('\n--- Step 1: Fetching Call details from HubSpot ---');
       const callDetails = await getCallDetails(targetCallId);
       const recordingUrl = callDetails?.hs_call_recording_url;
+      const callOutcomeId = callDetails?.hs_call_disposition;
+
+      if (!isAllowedCallOutcome(callOutcomeId)) {
+        console.error(`\n[Test Error] Aborting: Call ID ${targetCallId} has an ineligible outcome (${callOutcomeId || 'empty'}).`);
+        process.exit(1);
+      }
+
+      console.log(`[Test Mode] Eligible outcome: ${describeCallOutcome(callOutcomeId)}.`);
 
       if (!recordingUrl) {
         console.error(`\n[Test Error] Aborting: Call ID ${targetCallId} does not have a valid hs_call_recording_url.`);

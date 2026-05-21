@@ -1,7 +1,9 @@
 require('dotenv').config();
 const express = require('express');
 const {
+  describeCallOutcome,
   getCallDetails,
+  isAllowedCallOutcome,
   listRecentUntranscribedCalls,
   updateCallTranscript,
   TRANSCRIPT_PROPERTY
@@ -131,7 +133,15 @@ async function processCallTranscriptPipeline(callId) {
   // 1. Fetch Call Details from HubSpot
   const callDetails = await getCallDetails(callId);
   const recordingUrl = callDetails?.hs_call_recording_url;
+  const callOutcomeId = callDetails?.hs_call_disposition;
   const existingTranscript = callDetails?.[TRANSCRIPT_PROPERTY];
+
+  if (!isAllowedCallOutcome(callOutcomeId)) {
+    console.log(`[Pipeline] Skipping Call ID ${callId}: outcome is not eligible (${callOutcomeId || 'empty'}).`);
+    return true;
+  }
+
+  console.log(`[Pipeline] Eligible outcome: ${describeCallOutcome(callOutcomeId)}.`);
 
   if (existingTranscript && String(existingTranscript).trim() !== '') {
     console.log(`[Pipeline] Skipping Call ID ${callId}: ${TRANSCRIPT_PROPERTY} already has content.`);
@@ -172,6 +182,8 @@ async function processCallTranscriptPipeline(callId) {
     rawTranscript: rawDiarizedTranscript,
     formattedTranscript: finalFormattedTranscript,
     callMetadata: {
+      outcome: describeCallOutcome(callOutcomeId),
+      outcomeId: callOutcomeId || null,
       title: callDetails?.hs_call_title || null,
       createdAt: callDetails?.hs_createdate || null
     },

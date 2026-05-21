@@ -2,6 +2,8 @@ const axios = require('axios');
 
 const DEEPGRAM_API_KEY = process.env.DEEPGRAM_API_KEY;
 const DEEPGRAM_TIMEOUT_MS = Number.parseInt(process.env.DEEPGRAM_TIMEOUT_MS || '120000', 10);
+const DEEPGRAM_MAX_RETRIES = Number.parseInt(process.env.DEEPGRAM_MAX_RETRIES || '3', 10);
+const DEEPGRAM_RETRY_DELAY_MS = Number.parseInt(process.env.DEEPGRAM_RETRY_DELAY_MS || '5000', 10);
 
 const deepgramClient = axios.create({
   baseURL: 'https://api.deepgram.com',
@@ -39,6 +41,24 @@ async function transcribeAudio(audioUrl) {
   const validatedAudioUrl = validateRecordingUrl(audioUrl);
   console.log('[Deepgram Service] Sending recording URL to Deepgram for transcription.');
 
+  for (let attempt = 1; attempt <= DEEPGRAM_MAX_RETRIES; attempt++) {
+    try {
+      return await transcribeAudioOnce(validatedAudioUrl);
+    } catch (error) {
+      const shouldRetry = isRetryableDeepgramError(error) && attempt < DEEPGRAM_MAX_RETRIES;
+
+      if (!shouldRetry) {
+        console.error('[Deepgram Service] Error transcribing audio via Deepgram:', error.response?.data || error.message);
+        throw error;
+      }
+
+      console.warn(`[Deepgram Service] Transcription attempt ${attempt}/${DEEPGRAM_MAX_RETRIES} failed: ${error.message}. Retrying in ${DEEPGRAM_RETRY_DELAY_MS / 1000}s...`);
+      await new Promise((resolve) => setTimeout(resolve, DEEPGRAM_RETRY_DELAY_MS));
+    }
+  }
+}
+
+async function transcribeAudioOnce(validatedAudioUrl) {
   try {
     const response = await deepgramClient.post(
       '/v1/listen',
@@ -106,12 +126,21 @@ async function transcribeAudio(audioUrl) {
     return alternative.transcript || 'Audio empty or no transcription could be generated.';
 
   } catch (error) {
-    console.error('[Deepgram Service] Error transcribing audio via Deepgram:', error.response?.data || error.message);
     throw error;
   }
 }
 
+function isRetryableDeepgramError(error) {
+  if (!error.response) {
+    return true;
+  }
+
+  const status = error.response.status;
+  return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+}
+
 module.exports = {
   transcribeAudio,
+  isRetryableDeepgramError,
   validateRecordingUrl
 };

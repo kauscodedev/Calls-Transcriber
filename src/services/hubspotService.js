@@ -7,6 +7,22 @@ const RECORDING_MAX_RETRIES = Number.parseInt(process.env.HUBSPOT_RECORDING_MAX_
 const RECORDING_RETRY_DELAY_MS = Number.parseInt(process.env.HUBSPOT_RECORDING_RETRY_DELAY_MS || '10000', 10);
 const SEARCH_PAGE_SIZE = 100;
 
+const ALLOWED_CALL_OUTCOMES = {
+  '0332dadf-c9c9-4207-979e-e0fd7b030425': 'C - Call Drop',
+  'af20b15f-39a5-4a40-94e4-63cbe341cf1b': 'C - Callback High Intent',
+  'c7480f13-6eba-48d0-b203-40715b7ffc4d': 'C - Callback Low Intent',
+  '69252e11-115b-4049-89cd-4952b899a4fc': 'C - Gave a referral',
+  '196a54fe-96e2-4323-9af4-3f5cc1d9483b': 'C - Language Barrier',
+  'f4c8fab8-d5d3-4c90-aab8-4deb4b62cfca': 'C - Meeting Reminder',
+  '2aa923e7-3887-4e12-a944-cb7871fe09e3': 'C - Meeting Rescheduled',
+  '243ad062-d38f-40ea-86e2-10040d9ce4bd': 'C - Meeting Scheduled',
+  '3fcb6e84-4d51-45e4-8907-4c8cfa8c3818': 'C - Not a Right POC',
+  '09a2d1c9-49ef-4371-8968-0af01bca7893': 'C - Not Interested',
+  'f240bbac-87c9-4f6e-bf70-924b57d47db7': 'Connected'
+};
+
+const ALLOWED_CALL_OUTCOME_IDS = Object.keys(ALLOWED_CALL_OUTCOMES);
+
 const hubspotClient = axios.create({
   baseURL: 'https://api.hubapi.com',
   timeout: HUBSPOT_TIMEOUT_MS,
@@ -47,6 +63,7 @@ async function getCallDetails(callId, maxRetries = RECORDING_MAX_RETRIES, delayM
     'hs_call_recording_url',
     'hs_call_title',
     'hs_call_body',
+    'hs_call_disposition',
     'hs_createdate',
     TRANSCRIPT_PROPERTY
   ].join(',');
@@ -163,6 +180,7 @@ async function listRecentUntranscribedCalls({ since, limit = 10 }) {
       properties: [
         'hs_createdate',
         'hs_call_title',
+        'hs_call_disposition',
         'hs_call_recording_url',
         TRANSCRIPT_PROPERTY
       ],
@@ -173,6 +191,11 @@ async function listRecentUntranscribedCalls({ since, limit = 10 }) {
               propertyName: 'hs_createdate',
               operator: 'GTE',
               value: since.toISOString()
+            },
+            {
+              propertyName: 'hs_call_disposition',
+              operator: 'IN',
+              values: ALLOWED_CALL_OUTCOME_IDS
             },
             {
               propertyName: 'hs_call_recording_url',
@@ -199,6 +222,8 @@ async function listRecentUntranscribedCalls({ since, limit = 10 }) {
       calls.push({
         id: result.id,
         createdAt: properties.hs_createdate,
+        outcomeId: properties.hs_call_disposition,
+        outcomeName: describeCallOutcome(properties.hs_call_disposition),
         title: properties.hs_call_title || null
       });
 
@@ -213,8 +238,19 @@ async function listRecentUntranscribedCalls({ since, limit = 10 }) {
   return calls;
 }
 
+function isAllowedCallOutcome(outcomeId) {
+  return Boolean(outcomeId && ALLOWED_CALL_OUTCOMES[String(outcomeId)]);
+}
+
+function describeCallOutcome(outcomeId) {
+  return ALLOWED_CALL_OUTCOMES[String(outcomeId)] || null;
+}
+
 module.exports = {
+  ALLOWED_CALL_OUTCOMES,
   getCallDetails,
+  isAllowedCallOutcome,
+  describeCallOutcome,
   updateCallTranscript,
   listRecentUntranscribedCalls,
   TRANSCRIPT_PROPERTY
