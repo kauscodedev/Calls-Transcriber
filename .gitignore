@@ -1,0 +1,6 @@
+.env
+node_modules/
+logs/
+tunnel_url.txt
+.DS_Store
+npm-debug.log*

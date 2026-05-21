@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: sdr-call-transcription-agent
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 3000
+      - key: HUBSPOT_ACCESS_TOKEN
+        sync: false
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: HUBSPOT_CLIENT_SECRET
+        sync: false
+      - key: HUBSPOT_TRANSCRIPT_PROPERTY
+        value: transcript
+      - key: STORE_TRANSCRIPTION_LOGS
+        value: "false"
