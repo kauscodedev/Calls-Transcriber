@@ -33,7 +33,7 @@ function ensureLogsDir() {
  * @param {string} opts.callId            HubSpot Call Object ID
  * @param {string} opts.recordingUrl      The audio URL that was transcribed
  * @param {string} opts.rawTranscript     Raw diarized transcript from Deepgram
- * @param {string} opts.formattedTranscript  Final HTML transcript after OpenAI mapping
+ * @param {string} opts.formattedTranscript  Final plain-text transcript after speaker mapping
  * @param {Object} opts.callMetadata      Additional call properties from HubSpot (title, date, etc.)
  * @param {number} opts.processingDurationMs  Wall-clock time the pipeline took in ms
  */

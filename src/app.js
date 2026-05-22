@@ -122,7 +122,7 @@ function pruneCompletedCallCache() {
  * 1. Fetch Call details (with retry polling for recording URL)
  * 2. Transcribe via Deepgram Nova-2 with Speaker Diarization
  * 3. Map Speaker IDs to Spyne SDR / Receptionist / Customer Roles via OpenAI GPT-4o-mini
- * 4. Write final formatted HTML transcript back to HubSpot
+ * 4. Write final formatted plain-text transcript back to HubSpot
  * 
  * @param {string} callId HubSpot Call ID
  */

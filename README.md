@@ -56,7 +56,7 @@ Restart the local worker after changing `.env` or code:
 launchctl kickstart -k gui/$(id -u)/com.kaustubh.call-transcriber
 ```
 
-Local launchd is only a backup/development runner. Production webhook delivery should use Render.
+The automation is polling-based, so it only needs one durable Node process running with `POLLING_ENABLED=true`.
 
 ## Automation Flow
 
@@ -65,8 +65,9 @@ Local launchd is only a backup/development runner. Production webhook delivery s
 3. The service queues matching call IDs for background processing.
 4. The worker fetches `hs_call_recording_url` from HubSpot and waits for it to appear if needed.
 5. Deepgram transcribes the HTTPS recording URL with phone-call diarization.
-6. OpenAI maps diarized speaker IDs into `SDR`, `Receptionist`, and `Customer` labels.
-7. The plain-text transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
+6. OpenAI returns a strict JSON mapping from Deepgram speaker IDs to `SDR`, `Receptionist`, and `Customer`.
+7. The service applies that mapping to the original Deepgram turns, then runs deterministic corrections for obvious outbound-call cues such as Spyne pitch language, receptionist transfers, and customer objections.
+8. The plain-text transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
 
 Calls are skipped while queued, in progress, recently completed, or already transcribed in HubSpot, so restarts and overlapping polling windows do not rewrite completed calls.
 
@@ -112,6 +113,12 @@ Run the standalone mock flow:
 
 ```bash
 npm run test:mock
+```
+
+Run the local speaker-mapping checks without calling HubSpot, Deepgram, or OpenAI:
+
+```bash
+npm run test:speaker-map
 ```
 
 Running the mock test with a HubSpot call ID is a dry-run by default:
