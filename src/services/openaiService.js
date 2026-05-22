@@ -35,6 +35,7 @@ function formatTranscriptPlainText(transcript) {
     .replace(/[ \t]{2,}/g, ' ')
     .split('\n')
     .map((line) => line.trim())
+    .filter((line) => !/^speaker mapping\s*:/i.test(line))
     .join('\n')
     .trim();
 }
@@ -72,9 +73,7 @@ OBJECTIVE:
 
 FORMATTING REQUIREMENTS:
 - Do not output HTML, Markdown, XML, or any tags.
-- Put the speaker mapping on the first line:
-  Speaker Mapping: Speaker 0 = SDR | Speaker 1 = Receptionist | Speaker 2 = Customer
-- Leave one blank line after the speaker mapping.
+- Do not include a speaker mapping legend/header.
 - Put each speaker turn on its own line using this format:
   SDR: Hi, is the General Manager available?
   Receptionist: Let me check for you. One moment...
