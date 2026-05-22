@@ -66,7 +66,7 @@ Local launchd is only a backup/development runner. Production webhook delivery s
 4. The worker fetches `hs_call_recording_url` from HubSpot and waits for it to appear if needed.
 5. Deepgram transcribes the HTTPS recording URL with phone-call diarization.
 6. OpenAI maps diarized speaker IDs into `SDR`, `Receptionist`, and `Customer` labels.
-7. The sanitized transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
+7. The plain-text transcript is written back to the HubSpot call property configured by `HUBSPOT_TRANSCRIPT_PROPERTY`.
 
 Calls are skipped while queued, in progress, recently completed, or already transcribed in HubSpot, so restarts and overlapping polling windows do not rewrite completed calls.
 
@@ -91,6 +91,20 @@ NC outcomes are intentionally not processed.
 ## Security Notes
 
 Transcript logs are disabled by default. Set `STORE_TRANSCRIPTION_LOGS=true` to store local metadata logs, and set `INCLUDE_TRANSCRIPT_IN_LOGS=true` only if you intentionally want raw and formatted transcript text written to disk.
+
+## Cleanup Existing HTML Transcripts
+
+If old transcripts were written with HTML tags, clean them in place:
+
+```bash
+npm run cleanup:html
+```
+
+Optional limits:
+
+```bash
+CLEANUP_LOOKBACK_MINUTES=1440 CLEANUP_MAX_UPDATES=200 npm run cleanup:html
+```
 
 ## Testing Notes
 

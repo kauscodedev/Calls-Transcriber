@@ -168,7 +168,7 @@ async function processCallTranscriptPipeline(callId) {
   // 3. Map Speaker IDs to Roles via OpenAI
   const finalFormattedTranscript = await mapSpeakersToRoles(rawDiarizedTranscript);
 
-  console.log(`[Pipeline] Beautifully formatted transcript generated. Length: ${finalFormattedTranscript.length} chars.`);
+  console.log(`[Pipeline] Plain-text transcript generated. Length: ${finalFormattedTranscript.length} chars.`);
 
   // 4. Update HubSpot Call Object with the final Transcript
   await updateCallTranscript(callId, finalFormattedTranscript);

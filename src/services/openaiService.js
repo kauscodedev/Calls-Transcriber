@@ -12,29 +12,40 @@ if (OPENAI_API_KEY) {
   });
 }
 
-function sanitizeTranscriptHtml(html) {
-  return html
+function formatTranscriptPlainText(transcript) {
+  return transcript
     .replace(/^```(?:html)?\s*/i, '')
     .replace(/```\s*$/i, '')
     .replace(/<\s*(script|style|iframe|object|embed)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
     .replace(/\s+on[a-z]+\s*=\s*(['"]).*?\1/gi, '')
     .replace(/\s+(href|src)\s*=\s*(['"])\s*(?:javascript|data):.*?\2/gi, '')
-    .replace(/<(?!\/?(?:p|b|strong|i|em|hr|br)\b)[^>]*>/gi, '')
-    .replace(/<(strong)\b[^>]*>/gi, '<b>')
-    .replace(/<\/strong>/gi, '</b>')
-    .replace(/<(em)\b[^>]*>/gi, '<i>')
-    .replace(/<\/em>/gi, '</i>')
-    .replace(/<(p|b|i|hr|br)\b[^>]*>/gi, '<$1>')
+    .replace(/<\s*hr\s*\/?>/gi, '\n')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*\/p\s*>/gi, '\n')
+    .replace(/<\s*p\b[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
     .trim();
 }
 
 /**
  * Intelligent speaker role mapping using OpenAI GPT-4o-mini.
  * Identifies SDR, Receptionist, and Customer based on dialogue semantics and
- * returns a beautifully formatted, CRM-ready HTML transcript.
+ * returns a clean plain-text transcript for HubSpot text fields.
  * 
  * @param {string} rawTranscript Raw diarized transcript (e.g. "Speaker 0: Hello...")
- * @returns {Promise<string>} Beautifully formatted CRM-ready HTML transcript
+ * @returns {Promise<string>} Plain-text CRM-ready transcript
  */
 async function mapSpeakersToRoles(rawTranscript) {
   if (!openai) {
@@ -56,18 +67,19 @@ OBJECTIVE:
 1. Read the first few turns of the conversation to identify which speaker ID (Speaker 0, Speaker 1, Speaker 2, etc.) corresponds to which role: SDR, Receptionist, or Customer.
 2. If there are only 2 speakers (e.g., direct dial, no receptionist answered, or direct transfer), map them to "SDR" and "Customer".
 3. Replace the generic "Speaker X" labels with their identified role names: "SDR", "Receptionist", or "Customer".
-4. Format the final output as a clean, highly readable HTML transcript suitable for a HubSpot custom rich-text property.
-5. Do NOT include any introductory or concluding conversational text from yourself. Only output the processed HTML transcript.
+4. Format the final output as clean, readable plain text suitable for a HubSpot text property.
+5. Do NOT include any introductory or concluding conversational text from yourself. Only output the processed transcript.
 
 FORMATTING REQUIREMENTS:
-- Surround speaker names with bold HTML tags and use clear paragraph structure:
-  <p><b>SDR</b>: Hi, is the General Manager available?</p>
-  <p><b>Receptionist</b>: Let me check for you. One moment...</p>
-  <p><b>Customer</b>: This is Bob, the General Manager. What can I do for you?</p>
-- Include a subtle speaker legend at the very top in small italics:
-  <p><i>Speaker Mapping: Speaker 0 = SDR | Speaker 1 = Receptionist | Speaker 2 = Customer</i></p>
-  <hr>
-- Keep spelling, grammar, and sentences intact as transcribed, but format them beautifully.`;
+- Do not output HTML, Markdown, XML, or any tags.
+- Put the speaker mapping on the first line:
+  Speaker Mapping: Speaker 0 = SDR | Speaker 1 = Receptionist | Speaker 2 = Customer
+- Leave one blank line after the speaker mapping.
+- Put each speaker turn on its own line using this format:
+  SDR: Hi, is the General Manager available?
+  Receptionist: Let me check for you. One moment...
+  Customer: This is Bob, the General Manager. What can I do for you?
+- Keep spelling, grammar, and sentences intact as transcribed.`;
 
   try {
     const response = await openai.chat.completions.create({
@@ -85,7 +97,7 @@ FORMATTING REQUIREMENTS:
     }
 
     console.log('[OpenAI Service] Speaker mapping and formatting completed successfully.');
-    return sanitizeTranscriptHtml(formattedTranscript);
+    return formatTranscriptPlainText(formattedTranscript);
   } catch (error) {
     console.error('[OpenAI Service] Error mapping speakers via OpenAI:', error.message);
     throw error;
@@ -93,6 +105,7 @@ FORMATTING REQUIREMENTS:
 }
 
 module.exports = {
+  formatTranscriptPlainText,
   mapSpeakersToRoles,
-  sanitizeTranscriptHtml
+  sanitizeTranscriptHtml: formatTranscriptPlainText
 };
