@@ -4,3 +4,5 @@ logs/
 tunnel_url.txt
 .DS_Store
 npm-debug.log*
+poll-state.json
+poll-state.json.tmp

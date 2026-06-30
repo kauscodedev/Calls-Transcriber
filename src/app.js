@@ -11,6 +11,8 @@ const {
 const { transcribeAudio } = require('./services/deepgramService');
 const { mapSpeakersToRoles } = require('./services/openaiService');
 const { writeTranscriptionLog } = require('./services/logService');
+const path = require('path');
+const pollState = require('./services/pollStateService');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -20,6 +22,7 @@ const POLLING_ENABLED = process.env.POLLING_ENABLED === 'true';
 const POLLING_INTERVAL_MS = Number.parseInt(process.env.POLLING_INTERVAL_MS || '60000', 10);
 const POLLING_LOOKBACK_MINUTES = Number.parseInt(process.env.POLLING_LOOKBACK_MINUTES || '240', 10);
 const POLLING_MAX_CALLS_PER_TICK = Number.parseInt(process.env.POLLING_MAX_CALLS_PER_TICK || '10', 10);
+const POLL_STATE_FILE = process.env.POLL_STATE_FILE || path.join(__dirname, '..', 'poll-state.json');
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -32,6 +35,7 @@ let pollingInProgress = false;
 let lastPollingStartedAt = null;
 let lastPollingCompletedAt = null;
 let lastPollingError = null;
+let pollWatermark = pollState.loadWatermark(POLL_STATE_FILE);
 
 app.disable('x-powered-by');
 
@@ -56,7 +60,8 @@ app.get('/status', (req, res) => {
       maxCallsPerTick: POLLING_MAX_CALLS_PER_TICK,
       lastStartedAt: lastPollingStartedAt,
       lastCompletedAt: lastPollingCompletedAt,
-      lastError: lastPollingError
+      lastError: lastPollingError,
+      watermark: pollWatermark ? pollWatermark.toISOString() : null
     }
   });
 });
@@ -204,10 +209,13 @@ async function pollRecentHubSpotCalls() {
   lastPollingStartedAt = new Date().toISOString();
   lastPollingError = null;
 
-  const since = new Date(Date.now() - POLLING_LOOKBACK_MINUTES * 60 * 1000);
+  const now = new Date();
+  const lookbackMs = POLLING_LOOKBACK_MINUTES * 60 * 1000;
+  const since = pollState.computeSince({ watermark: pollWatermark, now, lookbackMs });
+  const recovering = Boolean(pollWatermark && pollWatermark.getTime() < now.getTime() - lookbackMs);
 
   try {
-    console.log(`[Polling] Searching HubSpot calls since ${since.toISOString()}...`);
+    console.log(`[Polling] Searching HubSpot calls since ${since.toISOString()}${recovering ? ' (recovering gap via watermark)' : ''}...`);
     const calls = await listRecentUntranscribedCalls({
       since,
       limit: POLLING_MAX_CALLS_PER_TICK
@@ -218,6 +226,16 @@ async function pollRecentHubSpotCalls() {
     for (const call of calls) {
       enqueueCallProcessing(call.id);
     }
+
+    // Advance + persist the watermark only after a SUCCESSFUL search. A failed poll
+    // (auth/network outage) leaves it untouched, so the gap auto-recovers on the next success.
+    pollWatermark = pollState.computeNextWatermark({
+      prevWatermark: pollWatermark,
+      calls,
+      limit: POLLING_MAX_CALLS_PER_TICK,
+      now
+    });
+    pollState.saveWatermark(POLL_STATE_FILE, pollWatermark);
 
     lastPollingCompletedAt = new Date().toISOString();
   } catch (error) {
@@ -236,6 +254,7 @@ app.listen(PORT, () => {
 
   if (POLLING_ENABLED) {
     console.log(`[Polling] Enabled. Interval=${POLLING_INTERVAL_MS}ms, lookback=${POLLING_LOOKBACK_MINUTES} minutes.`);
+    console.log(`[Polling] Watermark: ${pollWatermark ? pollWatermark.toISOString() : '(none — lookback only)'} (state: ${POLL_STATE_FILE}).`);
     pollRecentHubSpotCalls();
     setInterval(pollRecentHubSpotCalls, POLLING_INTERVAL_MS);
   } else {

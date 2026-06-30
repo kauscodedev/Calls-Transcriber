@@ -8,6 +8,8 @@
     "dev": "node src/app.js",
     "test:mock": "node src/testMockCall.js",
     "test:speaker-map": "node src/testSpeakerMapping.js",
+    "test:poll-state": "node src/testPollState.js",
+    "backfill": "node src/backfill.js",
     "cleanup:html": "node src/cleanupHtmlTranscripts.js",
     "check": "find src -name '*.js' -print0 | xargs -0 -n1 node --check"
   },
