@@ -1,6 +1,12 @@
 const axios = require('axios');
 
 const DEEPGRAM_API_KEY = process.env.DEEPGRAM_API_KEY;
+const DEEPGRAM_MODEL = process.env.DEEPGRAM_MODEL || 'nova-3';
+// keyterm prompting is only supported by nova-3 models; boosts recognition of domain terms
+const DEEPGRAM_KEYTERMS = (process.env.DEEPGRAM_KEYTERMS || '')
+  .split(',')
+  .map((term) => term.trim())
+  .filter(Boolean);
 const DEEPGRAM_TIMEOUT_MS = Number.parseInt(process.env.DEEPGRAM_TIMEOUT_MS || '120000', 10);
 const DEEPGRAM_MAX_RETRIES = Number.parseInt(process.env.DEEPGRAM_MAX_RETRIES || '3', 10);
 const DEEPGRAM_RETRY_DELAY_MS = Number.parseInt(process.env.DEEPGRAM_RETRY_DELAY_MS || '5000', 10);
@@ -58,18 +64,31 @@ async function transcribeAudio(audioUrl) {
   }
 }
 
+function buildTranscriptionParams() {
+  const params = new URLSearchParams({
+    model: DEEPGRAM_MODEL,
+    diarize: 'true',      // Enable speaker detection
+    smart_format: 'true', // Automatically punctuate, capitalize, format numbers
+    paragraphs: 'true'    // Pre-group transcript into paragraphs by speaker
+  });
+
+  // keyterm must be a repeated query param and is rejected by non-nova-3 models
+  if (DEEPGRAM_MODEL.startsWith('nova-3')) {
+    for (const term of DEEPGRAM_KEYTERMS) {
+      params.append('keyterm', term);
+    }
+  }
+
+  return params;
+}
+
 async function transcribeAudioOnce(validatedAudioUrl) {
   try {
     const response = await deepgramClient.post(
       '/v1/listen',
       { url: validatedAudioUrl },
       {
-        params: {
-          model: 'nova-2-phonecall', // Optimized for phone/outbound conversational calls
-          diarize: 'true',           // Enable speaker detection
-          smart_format: 'true',      // Automatically punctuate, capitalize, format numbers
-          paragraphs: 'true'         // Pre-group transcript into paragraphs by speaker
-        },
+        params: buildTranscriptionParams(),
         headers: {
           Authorization: `Token ${DEEPGRAM_API_KEY}`,
           'Content-Type': 'application/json'
