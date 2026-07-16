@@ -10,6 +10,8 @@ Create a `.env` file with:
 PORT=3000
 HUBSPOT_ACCESS_TOKEN=your_hubspot_private_app_token
 DEEPGRAM_API_KEY=your_deepgram_api_key
+DEEPGRAM_MODEL=nova-3
+DEEPGRAM_KEYTERMS=Spyne
 OPENAI_API_KEY=your_openai_api_key
 HUBSPOT_TRANSCRIPT_PROPERTY=transcript
 POLLING_ENABLED=true
@@ -22,6 +24,20 @@ STORE_TRANSCRIPTION_LOGS=false
 ```
 
 `HUBSPOT_TRANSCRIPT_PROPERTY` defaults to `transcript` if it is not set.
+
+`DEEPGRAM_MODEL` defaults to `nova-3`. `DEEPGRAM_KEYTERMS` is a comma-separated list of domain terms (product names, company names) whose recognition Deepgram should boost; it only applies to nova-3 models. Set `DEEPGRAM_MODEL=nova-2-phonecall` to roll back to the previous model.
+
+## Secrets Handoff
+
+The production `.env` is committed to this repo as `secrets.env.enc`, encrypted with AES-256. The passphrase is shared out-of-band — ask Kaustubh. To decrypt into a working `.env`:
+
+```bash
+openssl enc -d -aes-256-cbc -md sha512 -pbkdf2 -iter 600000 -in secrets.env.enc -out .env -pass pass:'PASSPHRASE_SHARED_SEPARATELY'
+```
+
+The bundle intentionally excludes `OPENAI_API_KEY`. Create your own key at platform.openai.com and fill in the placeholder line after decrypting.
+
+Delete `secrets.env.enc` from the repo once the handoff is complete, and rotate any key that gets exposed in plaintext anywhere.
 
 ## Local Development
 
